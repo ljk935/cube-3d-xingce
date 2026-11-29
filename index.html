@@ -96,7 +96,10 @@ main { position: relative; flex: 1; min-height: 0; }
 
 /* ---------------- 通用组件 ---------------- */
 .stage { position: relative; min-width: 0; min-height: 0; background: #fff; overflow: hidden; }
-.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.stage canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
 
 .stage-tip {
   position: absolute; left: 14px; bottom: 12px; right: 14px;
@@ -477,6 +480,15 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
   .paint-grid { grid-template-columns: 1fr; }
 }
 
+
+/* ---------- 手机端补充 ---------- */
+@media (max-width: 560px) {
+  .stage-tools { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .stage-tools .ghost { padding: 4px 8px; font-size: 11.5px; }
+  .stage-tip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab { padding: 5px 8px; font-size: 12px; }
+  .palette { gap: 6px; }
+}
 </style>
 </head>
 <body>
@@ -812,9 +824,9 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
 
     <h3>① 堆叠数块</h3>
     <ul>
-      <li>左键点底板放一块，右键或 Shift+左键 拿掉一块。</li>
-      <li>「编辑工具」里可切换<b>放置 / 移除 / 上色</b>三种操作，鼠标悬停的底色会跟着变（蓝＝放置、红＝移除、橙＝上色）。</li>
-      <li><b>上色</b>只改颜色、不动方块：先在「上色到」选<b>顶层 / 某一层 / 整列</b>，再用画笔色点方块。画笔支持 6 个预设色和自定义取色。</li>
+      <li>左键点底板放一块，右键或 Shift+左键 拿掉一块；手机上用「放置 / 移除」切换。</li>
+      <li>「编辑工具」里可切换<b>放置 / 移除</b>，鼠标悬停的底色会跟着变（蓝＝放置、红＝移除）。</li>
+      <li><b>上色</b>：右边先点一个色块，之后放的方块就用这个颜色（同一层可以多色）；<b>长按已有方块</b>可以把那一块改成当前颜色。色板支持 6 个预设色和自定义取色。</li>
       <li>「按层分色」会把每一层刷成不同颜色（暂时忽略单独上过的颜色），数层数时很好用；「清除单独颜色」可一键恢复统一配色。</li>
       <li>右侧实时给出方块总数、最高层数、完全看不见的块数、表面积与三视图。</li>
       <li>「表面积」默认统计全部外露面；勾选「不计贴地底面」可对上「露在外面的面」这类问法。</li>
@@ -2518,7 +2530,39 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
         this.cam.zoom = clamp(this.cam.zoom * Math.exp(-e.deltaY * 0.0012), 0.45, 3.4);
         this.draw();
       }, { passive: false });
+
+      // —— 手机双指缩放 ——
+      const pinchPts = new Map();
+      const pinchDist = () => {
+        const a = [...pinchPts.values()];
+        return a.length < 2 ? 0 : Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      };
+      cv.addEventListener('pointerdown', e => {
+        pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinchPts.size === 2) {
+          if (down) down.moved = true;   // 双指时不要触发点击
+          this._pinchDist = pinchDist();
+        }
+      });
+      cv.addEventListener('pointermove', e => {
+        if (pinchPts.has(e.pointerId)) pinchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinchPts.size >= 2) {
+          const d = pinchDist();
+          if (this._pinchDist > 0 && d > 0) {
+            this.cam.zoom = clamp(this.cam.zoom * (d / this._pinchDist), 0.45, 3.4);
+            this.draw();
+          }
+          this._pinchDist = d;
+        }
+      });
+      const pinchEnd = e => {
+        pinchPts.delete(e.pointerId);
+        if (pinchPts.size < 2) this._pinchDist = 0;
+      };
+      cv.addEventListener('pointerup', pinchEnd);
+      cv.addEventListener('pointercancel', pinchEnd);
       cv.addEventListener('contextmenu', e => e.preventDefault());
+
     }
   }
 
@@ -3032,12 +3076,10 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
       $('#btn-mark-clear').style.display = mark ? '' : 'none';
       this.viewer.opts.hoverable = !mark;
       $('#stack-tip').textContent = mark
-        ? '点立体图形的角点标 P / Q / R，三点确定一个平面 · 拖动旋转 · 再点一次可取消'
+        ? '点立体图的角点标 P / Q / R（三点定一个平面）· 再点一次取消 · 拖动旋转'
         : (tool === 'remove'
-          ? '「移除」：点方块拿掉一块 · 右键随时都能拿 · 切回「放置」继续叠'
-          : tool === 'paint'
-            ? '「上色」：用画笔色点方块换色，按「上色到」改顶层 / 指定层 / 整列 · 右键仍是移除'
-            : '左键点击放方块（用画笔色）· 右键 / Shift+左键 拿掉 · 拖动旋转 · 滚轮缩放');
+          ? '「移除」：点方块拿掉一块 · 切回「放置」继续叠'
+          : '点格子放方块（用当前颜色）· 长按方块改色 · 拖动旋转 · 双指缩放');
       $$('#seg-size button').forEach(b => b.classList.toggle('active', +b.dataset.n === st.n));
       $$('#seg-tool button').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
       
