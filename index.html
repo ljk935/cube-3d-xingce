@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>立体图推 · 立方体拼接助手</title>
 <style>
-:root {
+﻿:root {
   --bg: #f1f3f7;
   --card: #ffffff;
   --ink: #16202f;
@@ -132,6 +132,8 @@ button { font: inherit; }
 .primary:active { transform: translateY(1px); }
 .ghost { background: #fff; border-color: var(--line); color: var(--ink-2); }
 .ghost:hover { background: #f4f7fc; border-color: #cfd8e6; }
+.ghost:disabled { opacity: .38; cursor: default; }
+.ghost:disabled:hover { background: #fff; border-color: var(--line); }
 .wide { width: 100%; margin-top: 10px; }
 
 .row-btns { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 9px; }
@@ -347,6 +349,21 @@ table.simple th, table.simple td { text-align: left; padding: 6px 8px; border-bo
 table.simple th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
 table.simple td.mono { font-variant-numeric: tabular-nums; }
 
+/* ---------------- 截面 ---------------- */
+.pts { display: flex; flex-direction: column; gap: 7px; }
+.pt-row { display: flex; align-items: center; gap: 6px; }
+.pt-tag {
+  width: 30px; height: 26px; flex: none; border-radius: 7px;
+  display: grid; place-items: center; font-weight: 700; font-size: 12px;
+  color: #fff;
+}
+.pt-row select {
+  font: inherit; font-size: 12px; padding: 3px 4px; width: 52px;
+  border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink);
+}
+.pt-row .pt-hint { font-size: 11px; color: var(--muted); margin-left: 2px; }
+.sec-shape { height: 210px; }
+
 /* ---------------- toast ---------------- */
 .toast {
   position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 16px);
@@ -413,6 +430,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     <button class="tab" data-tab="assemble">③ 拼接拼合</button>
     <button class="tab" data-tab="net">④ 展开图折叠</button>
     <button class="tab" data-tab="paint">⑤ 涂色计数</button>
+    <button class="tab" data-tab="section">⑥ 截面形状</button>
   </nav>
 </header>
 
@@ -429,6 +447,9 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
           <button data-tool="remove">移除</button>
           <button data-tool="paint">上色</button>
         </div>
+        <button class="ghost" id="btn-undo" title="撤销（Ctrl+Z）">↶</button>
+        <button class="ghost" id="btn-redo" title="重做（Ctrl+Y）">↷</button>
+        <button class="ghost" id="btn-png" title="把当前立体图存成图片">存图</button>
         <button class="ghost" id="btn-reset-cam">重置视角</button>
       </div>
     </div>
@@ -562,6 +583,10 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
             <button data-layer="target" class="active">编辑：整体</button>
             <button data-layer="occupied">编辑：已占</button>
           </div>
+          <label class="chk" style="margin:0 0 10px">
+            <input type="checkbox" id="asm-mirror">
+            <span>允许翻面（镜像）—— 默认关闭，和考场规则一致</span>
+          </label>
           <div class="dims">
             <label>宽 X
               <select id="asm-w"><option>1</option><option>2</option><option>3</option><option>4</option></select>
@@ -649,12 +674,43 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     </div>
   </section>
 
+  <!-- ============ ⑥ 截面形状 ============ -->
+  <section class="panel" data-panel="section" style="grid-template-columns:minmax(0,1fr) 348px">
+    <div class="stage">
+      <canvas id="cv-sec"></canvas>
+      <div class="stage-tip">拖动旋转 · 三个点确定切平面 · 橙色就是截面</div>
+      <div class="stage-tools"><button class="ghost" id="btn-sec-cam">重置视角</button></div>
+    </div>
+    <aside class="side">
+      <div class="card">
+        <div class="card-h">长方体尺寸 <span class="hint">棱长按 1 计</span></div>
+        <div class="dims">
+          <label>宽 X <select id="sec-a"></select></label>
+          <label>深 Y <select id="sec-b"></select></label>
+          <label>高 Z <select id="sec-c"></select></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h">三点定平面 <span class="hint">可拖到 0.5 的棱中点</span></div>
+        <div id="sec-pts" class="pts"></div>
+        <div class="row-btns">
+          <button class="ghost" id="btn-sec-classic">换一个经典截面</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h">截面的真实形状</div>
+        <div class="mini-stage sec-shape"><canvas id="cv-shape"></canvas></div>
+        <div id="sec-result" class="formula"></div>
+      </div>
+    </aside>
+  </section>
+
 </main>
 
 <div class="toast" id="toast"></div>
 
 <script>
-/* =========================================================
+﻿/* =========================================================
    core.js —— 纯算法层（不依赖 DOM，可在 Node 中直接测试）
    数据约定：
      高度图 h[y][x]  (y 向里/向后，x 向右，z 向上)，值 = 该列叠了几块
@@ -997,17 +1053,21 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
   const sortCells = cells => cells.slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
   const cellsKey = cells => sortCells(cells).map(c => c.join(',')).join(';');
 
-  /** 一个拼块的全部互不相同的朝向（只旋转，不含镜像） */
-  function orientations(cells) {
+  /** 一个拼块的全部互不相同的朝向（只旋转，不含镜像）；mirror=true 时把镜像后的形状也算进来 */
+  function orientations(cells, mirror) {
     const base = normalize(cells);
+    const sources = [base];
+    if (mirror) sources.push(base.map(c => [-c[0], c[1], c[2]]));
     const seen = new Set();
     const out = [];
-    for (const m of ROTS) {
-      const t = normalize(base.map(c => applyRot(c, m)));
-      const k = cellsKey(t);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push(sortCells(t));
+    for (const src of sources) {
+      for (const m of ROTS) {
+        const t = normalize(src.map(c => applyRot(c, m)));
+        const k = cellsKey(t);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(sortCells(t));
+      }
     }
     return out;
   }
@@ -1066,7 +1126,8 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     order.forEach((c, i) => index.set(key(c[0], c[1], c[2]), i));
     const fullMask = (1n << BigInt(order.length)) - 1n;
 
-    const oris = pieces.map(p => orientations(p));
+    const allowMirror = !!opts.mirror;
+    const oris = pieces.map(p => orientations(p, allowMirror));
     let oc = 0;
     for (const list of oris) for (const o of list) { o.idx = oc++; }
     const maskCache = new Map();
@@ -1183,6 +1244,166 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     return { ok: true, reason: '', placements: resP, nodes, covered: targetVol - remaining.length, remaining };
   }
 
+  /* ---------------- 截面：平面 × 长方体 ---------------- */
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const scl = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ];
+  const norm3 = a => {
+    const L = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / L, a[1] / L, a[2] / L];
+  };
+
+  /** 三点确定平面，返回单位法向 n 与 d（满足 n·p = d） */
+  function planeFrom3(p1, p2, p3) {
+    const c = cross3(sub(p2, p1), sub(p3, p1));
+    const L = Math.hypot(c[0], c[1], c[2]);
+    if (L < 1e-9) return null;
+    const n = scl(c, 1 / L);
+    return { n, d: dot3(n, p1) };
+  }
+
+  /** 长方体 [0,a]×[0,b]×[0,c] 的 12 条棱 */
+  function boxEdges(a, b, c) {
+    const V = [];
+    for (let i = 0; i < 8; i++) V.push([(i & 1) ? a : 0, (i & 2) ? b : 0, (i & 4) ? c : 0]);
+    const out = [];
+    for (let i = 0; i < 8; i++) {
+      for (let j = i + 1; j < 8; j++) {
+        let diff = 0;
+        for (let k = 0; k < 3; k++) if (Math.abs(V[i][k] - V[j][k]) > 1e-9) diff++;
+        if (diff === 1) out.push([V[i], V[j]]);
+      }
+    }
+    return out;
+  }
+
+  function polyArea2(shape) {
+    let s2 = 0;
+    for (let i = 0; i < shape.length; i++) {
+      const A = shape[i], B = shape[(i + 1) % shape.length];
+      s2 += A[0] * B[1] - B[0] * A[1];
+    }
+    return Math.abs(s2) / 2;
+  }
+
+  function sideAngles(shape) {
+    const n = shape.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const A = shape[(i - 1 + n) % n], B = shape[i], C = shape[(i + 1) % n];
+      const u = [A[0] - B[0], A[1] - B[1]], v = [C[0] - B[0], C[1] - B[1]];
+      const lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+      if (lu < 1e-9 || lv < 1e-9) continue;
+      const cosv = Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)));
+      out.push(Math.acos(cosv));
+    }
+    return out;
+  }
+
+  function classifyPolygon(len, shape) {
+    const n = len.length;
+    const mx = Math.max(...len), mn = Math.min(...len);
+    const eq = mx - mn < mx * 0.02 + 1e-9;
+    const angles = sideAngles(shape);
+    const allRight = angles.length && angles.every(a => Math.abs(a - Math.PI / 2) < 0.03);
+    if (n === 3) {
+      if (eq) return '等边三角形';
+      const s = len.slice().sort((x, y) => x - y);
+      if (Math.abs(s[0] - s[1]) < s[0] * 0.02) return '等腰三角形';
+      if (Math.abs(s[1] * s[1] + s[0] * s[0] - s[2] * s[2]) < s[2] * s[2] * 0.02) return '直角三角形';
+      return '三角形';
+    }
+    if (n === 4) {
+      if (eq && allRight) return '正方形';
+      if (allRight) return '矩形';
+      if (eq) return '菱形';
+      const [a, b, c, d] = len;
+      if (Math.abs(a - c) < mx * 0.02 && Math.abs(b - d) < mx * 0.02) return '平行四边形';
+      if (Math.abs(a - c) < mx * 0.02 || Math.abs(b - d) < mx * 0.02) return '梯形';
+      return '四边形';
+    }
+    if (n === 5) return '五边形';
+    if (n === 6) return eq && angles.every(a => Math.abs(a - 2 * Math.PI / 3) < 0.05) ? '正六边形' : '六边形';
+    return n + ' 边形';
+  }
+
+  /**
+   * 三点确定的平面截长方体 [0,a]×[0,b]×[0,c]，返回截面多边形与其“真实形状”。
+   * 返回 { ok, n, d, poly(3D 绕行), shape(平面内 2D), lengths, perimeter, area, name, e1, e2, center }
+   */
+  function sectionOfBox(dims, pts) {
+    const [a, b, c] = dims;
+    if (!pts || pts.length < 3) return { ok: false, reason: '需要 3 个点' };
+    const pl = planeFrom3(pts[0], pts[1], pts[2]);
+    if (!pl) return { ok: false, reason: '三点共线（或重合），确定不了一个平面' };
+    const n = pl.n, d = pl.d;
+
+    const f = p => dot3(n, p) - d;
+    const raw = [];
+    const push = p => {
+      for (const q of raw) if (Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 1e-6) return;
+      raw.push(p);
+    };
+    for (const [P, Q] of boxEdges(a, b, c)) {
+      const fp = f(P), fq = f(Q);
+      if (Math.abs(fp) < 1e-9) push(P.slice());
+      if (Math.abs(fq) < 1e-9) push(Q.slice());
+      if (fp * fq < -1e-18) {
+        const u = fp / (fp - fq);
+        push([P[0] + (Q[0] - P[0]) * u, P[1] + (Q[1] - P[1]) * u, P[2] + (Q[2] - P[2]) * u]);
+      }
+    }
+    if (raw.length < 3) return { ok: false, reason: '这个平面只擦到一条棱或一个顶点，没有截面', n, d };
+
+    let ctr = [0, 0, 0];
+    for (const p of raw) ctr = add(ctr, p);
+    ctr = scl(ctr, 1 / raw.length);
+
+    let e1 = sub(raw[0], ctr);
+    if (Math.hypot(e1[0], e1[1], e1[2]) < 1e-9) e1 = sub(raw[1], ctr);
+    e1 = norm3(e1);
+    const e2 = norm3(cross3(n, e1));
+
+    const withAng = raw.map(p => {
+      const dv = sub(p, ctr);
+      return { p, ang: Math.atan2(dot3(dv, e2), dot3(dv, e1)) };
+    });
+    withAng.sort((u, v) => u.ang - v.ang);
+    const poly = withAng.map(o => o.p);
+
+    // 去掉三点共线时多出来的顶点
+    const clean = [];
+    for (let i = 0; i < poly.length; i++) {
+      const A = poly[(i - 1 + poly.length) % poly.length], B = poly[i], C = poly[(i + 1) % poly.length];
+      const cr = cross3(norm3(sub(B, A)), norm3(sub(C, B)));
+      if (Math.hypot(cr[0], cr[1], cr[2]) > 1e-6) clean.push(B);
+    }
+    const P = clean.length >= 3 ? clean : poly;
+
+    const shape = P.map(p => {
+      const dv = sub(p, ctr);
+      return [dot3(dv, e1), dot3(dv, e2)];
+    });
+    const lengths = [];
+    for (let i = 0; i < P.length; i++) {
+      const A = P[i], B = P[(i + 1) % P.length];
+      lengths.push(Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]));
+    }
+    const perimeter = lengths.reduce((x, y) => x + y, 0);
+    const area = polyArea2(shape);
+
+    return {
+      ok: true, n, d, poly: P, shape, lengths, perimeter, area,
+      name: classifyPolygon(lengths, shape),
+      e1, e2, center: ctr, dims: [a, b, c]
+    };
+  }
+
   /* ---------------- n×n×n 表面涂色 ---------------- */
   function paintedCube(n) {
     n = Math.floor(n);
@@ -1198,6 +1419,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     emptyGrid, cloneGrid, voxelsFromHeights, heightsFromVoxels, threeViews,
     surfaceArea, fullyHiddenCount, coveredByTop, voxelSet,
     solveViews, foldNet, foldStep, orientations, assemble,
+    sectionOfBox, planeFrom3, boxEdges, classifyPolygon,
     paintedCube, connected, cellsKey, normalize, key
   };
 
@@ -1334,13 +1556,13 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     _calc() {
       const cam = this.cam, sc = this.scene;
       const N = Math.max(sc.n, 1), H = Math.max(sc.h, 1);
-      const R = 0.5 * Math.hypot(N, N, Math.max(H, 2)) + 0.85;
+      const R = sc.fitRadius ? sc.fitRadius : 0.5 * Math.hypot(N, N, Math.max(H, 2)) + 0.85;
       this._st = Math.sin(cam.theta); this._ct = Math.cos(cam.theta);
       this._sp = Math.sin(cam.phi); this._cp = Math.cos(cam.phi);
-      this._S = Math.min(this.w, this.h) * 0.55 * cam.zoom / R;
+      this._S = Math.min(this.w, this.h) * (sc.fitRadius ? 0.44 : 0.55) * cam.zoom / R;
       this._cx = this.w / 2 + cam.panX;
       this._cy = this.h / 2 + cam.panY;
-      this._c = [N / 2, N / 2, Math.min(H, 4) * 0.40];
+      this._c = sc.center ? sc.center.slice() : [N / 2, N / 2, Math.min(H, 4) * 0.40];
     }
 
     _proj(x, y, z) {
@@ -1445,6 +1667,58 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
         ctx.strokeStyle = 'rgba(16,28,48,0.22)';
         ctx.lineWidth = 1;
         ctx.stroke();
+      }
+
+      if (!idMode && sc.overlay) this._overlay(ctx, sc.overlay);
+    }
+
+    /** 叠加层：玻璃长方体 + 截面多边形 + P/Q/R 标点（截面页用） */
+    _overlay(ctx, ov) {
+      const P = p => this._proj(p[0], p[1], p[2]);
+
+      if (ov.box) {
+        const [a, b, c] = ov.box;
+        const V = [];
+        for (let i = 0; i < 8; i++) V.push([(i & 1) ? a : 0, (i & 2) ? b : 0, (i & 4) ? c : 0]);
+        const faces = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+        ctx.save();
+        for (const f of faces) {
+          this._poly(ctx, f.map(i => P(V[i])));
+          ctx.fillStyle = 'rgba(150,170,200,0.055)';
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(58,80,112,0.38)';
+        ctx.lineWidth = 1;
+        for (const [i, j] of [[0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3], [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7]]) {
+          const A = P(V[i]), B = P(V[j]);
+          ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      if (ov.poly && ov.poly.length >= 3) {
+        this._poly(ctx, ov.poly.map(P));
+        ctx.fillStyle = 'rgba(240,160,75,0.42)';
+        ctx.fill();
+        ctx.strokeStyle = '#c9761a';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      for (const pt of ov.points || []) {
+        const s = P(pt.p);
+        ctx.beginPath();
+        ctx.arc(s[0], s[1], 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#16202f';
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        if (pt.label) {
+          ctx.font = '700 13px "Segoe UI","Microsoft YaHei",sans-serif';
+          ctx.fillStyle = '#16202f';
+          ctx.fillText(pt.label, s[0] + 9, s[1] - 8);
+        }
       }
     }
 
@@ -1570,6 +1844,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     n: 4, maxH: 4, grid: null, viewer: null, baseColor: '#4f83f7', brushColor: '#e8912b',
     mode: 'add', layerColor: false,
     cubeColors: new Map(), paintLayer: 'top',
+    history: [], future: [],
 
     init() {
       this.grid = C.emptyGrid(this.n);
@@ -1604,9 +1879,17 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
         if (!b) return;
         this.setN(parseInt(b.dataset.n, 10));
       });
-      $('#btn-clear').onclick = () => { this.grid = C.emptyGrid(this.n); this.cubeColors.clear(); this.render(); };
+      $('#btn-clear').onclick = () => {
+        this.pushHistory();
+        this.grid = C.emptyGrid(this.n);
+        this.cubeColors.clear();
+        this.render();
+      };
       $('#btn-demo1').onclick = () => this.demo(1);
       $('#btn-demo2').onclick = () => this.demo(2);
+      $('#btn-undo').onclick = () => this.undo();
+      $('#btn-redo').onclick = () => this.redo();
+      $('#btn-png').onclick = () => this.savePng();
       $('#btn-reset-cam').onclick = () => this.viewer.resetCam();
       $('#btn-to-views').onclick = () => {
         const v = C.threeViews(this.grid);
@@ -1615,6 +1898,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
       };
       this.render();
       this.setMode('add');
+      this.syncHistoryBtns();
     },
 
     setMode(m) {
@@ -1643,6 +1927,8 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
         for (let x = 0; x < Math.min(n, old.length); x++) g[y][x] = old[y][x];
       this.n = n; this.grid = g;
       this.cubeColors.clear();
+      this.history.length = 0;
+      this.future.length = 0;
       $$('#seg-size button').forEach(b => b.classList.toggle('active', +b.dataset.n === n));
       this.viewer.hover = null;
       this.render();
@@ -1652,15 +1938,69 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
       const g = this.grid;
       if (!g[y] || g[y][x] === undefined) return;
       if (g[y][x] >= this.maxH) { toast('这一列已经到最高的 ' + this.maxH + ' 层了'); return; }
+      this.pushHistory();
       g[y][x]++;
       this.render();
     },
     removeAt(x, y) {
       const g = this.grid;
       if (!g[y] || g[y][x] === undefined || g[y][x] === 0) return;
+      this.pushHistory();
       g[y][x]--;
       this.cubeColors.delete(x + ',' + y + ',' + g[y][x]);
       this.render();
+    },
+
+    /* ---------- 撤销 / 重做 ---------- */
+    snapshot() {
+      return { grid: C.cloneGrid(this.grid), colors: [...this.cubeColors.entries()] };
+    },
+    applySnapshot(s) {
+      this.grid = C.cloneGrid(s.grid);
+      this.cubeColors = new Map(s.colors);
+      this.render();
+    },
+    pushHistory() {
+      this.history.push(this.snapshot());
+      if (this.history.length > 120) this.history.shift();
+      this.future.length = 0;
+      this.syncHistoryBtns();
+    },
+    undo() {
+      if (!this.history.length) { toast('没有可撤销的操作'); return; }
+      this.future.push(this.snapshot());
+      this.applySnapshot(this.history.pop());
+      this.syncHistoryBtns();
+    },
+    redo() {
+      if (!this.future.length) { toast('没有可重做的操作'); return; }
+      this.history.push(this.snapshot());
+      this.applySnapshot(this.future.pop());
+      this.syncHistoryBtns();
+    },
+    syncHistoryBtns() {
+      const u = $('#btn-undo'), r = $('#btn-redo');
+      if (u) u.disabled = !this.history.length;
+      if (r) r.disabled = !this.future.length;
+    },
+
+    /** 把当前 3D 画面存成 PNG（白底） */
+    savePng() {
+      const cv = this.viewer.canvas;
+      const out = document.createElement('canvas');
+      out.width = cv.width;
+      out.height = cv.height;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(cv, 0, 0);
+      const a = document.createElement('a');
+      a.download = '立体图推-' + new Date().toISOString().slice(0, 10) + '.png';
+      a.href = out.toDataURL('image/png');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast('已导出图片');
     },
 
     /** 上色：给指定层（或顶层 / 整列）换颜色，只用「画笔色」，不动其它方块 */
@@ -1669,6 +2009,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
       if (!g[y] || g[y][x] === undefined) return;
       const h = g[y][x];
       if (!h) { toast('这一列还没有方块'); return; }
+      this.pushHistory();
       if (this.paintLayer === 'col') {
         for (let z = 0; z < h; z++) this.cubeColors.set(x + ',' + y + ',' + z, this.brushColor);
         this.render();
@@ -1681,6 +2022,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     },
 
     demo(kind) {
+      this.pushHistory();
       const n = 3;
       this.n = n;
       this.grid = C.emptyGrid(n);
@@ -2009,6 +2351,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     pdim: 3,
     colors: PIECE_COLORS.slice(),
     mode: 'exact',
+    mirror: false,
     remaining: [],
     viewer: null,
     solved: false,
@@ -2054,6 +2397,12 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
         else if (this.mode === 'rest') this.demoRest();
         else this.demo();
       };
+      $('#asm-mirror').addEventListener('change', e => {
+        this.mirror = e.target.checked;
+        this.solved = false;
+        this.renderAll();
+        toast(this.mirror ? '已允许翻面（镜像）' : '只允许旋转，不翻面');
+      });
       $('#btn-solve').onclick = () => this.solve();
       $('#btn-asm-cam').onclick = () => this.viewer.resetCam();
       this.fillTarget();
@@ -2343,7 +2692,7 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
       const target = [...this.target].map(k => k.split(',').map(Number));
       const pieceCells = this.pieces.map(s => [...s].map(k => k.split(',').map(Number)));
       const partial = this.mode === 'partial';
-      const res = C.assemble(pieceCells, target, { partial });
+      const res = C.assemble(pieceCells, target, { partial, mirror: this.mirror });
       this.solved = false;
       this.solution = null;
       this.remaining = [];
@@ -2598,6 +2947,211 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
   };
 
   /* =========================================================
+     ⑥ 截面形状
+     ========================================================= */
+  const PT_TAGS = ['P', 'Q', 'R'];
+  const PT_COLORS = ['#2f6fed', '#12a594', '#8b5cf6'];
+
+  const sect = {
+    a: 1, b: 1, c: 1,
+    pts: [[1, 0.5, 0], [0.5, 0, 1], [0, 0.5, 1]],
+    preset: 0,
+    result: null,
+    viewer: null,
+
+    init() {
+      this.viewer = new Viewer($('#cv-sec'), { interactive: false });
+      VIEWERS.section = this.viewer;
+      ['a', 'b', 'c'].forEach(k => {
+        const sel = $('#sec-' + k);
+        sel.innerHTML = '';
+        for (let v = 1; v <= 4; v++) {
+          const o = document.createElement('option');
+          o.value = String(v); o.textContent = String(v);
+          sel.appendChild(o);
+        }
+        sel.value = String(this[k]);
+        sel.addEventListener('change', e => {
+          this[k] = clamp(parseInt(e.target.value, 10) || 1, 1, 4);
+          this.clampPts();
+          this.buildPts();
+          this.render();
+        });
+      });
+      $('#btn-sec-cam').onclick = () => this.viewer.resetCam();
+      $('#btn-sec-classic').onclick = () => this.nextPreset();
+      this.buildPts();
+      this.render();
+    },
+
+    /** 把三点限制在当前尺寸里 */
+    clampPts() {
+      const lim = [this.a, this.b, this.c];
+      this.pts = this.pts.map(p => p.map((v, i) => Math.min(v, lim[i])));
+    },
+
+    buildPts() {
+      const el = $('#sec-pts');
+      el.innerHTML = '';
+      const lim = [this.a, this.b, this.c];
+      const axisName = ['X', 'Y', 'Z'];
+      this.pts.forEach((p, i) => {
+        const row = document.createElement('div');
+        row.className = 'pt-row';
+        const tag = document.createElement('span');
+        tag.className = 'pt-tag';
+        tag.style.background = PT_COLORS[i];
+        tag.textContent = PT_TAGS[i];
+        row.appendChild(tag);
+        p.forEach((v, k) => {
+          const sel = document.createElement('select');
+          for (let t = 0; t <= lim[k] * 2; t++) {
+            const val = t / 2;
+            const o = document.createElement('option');
+            o.value = String(val);
+            o.textContent = String(val);
+            sel.appendChild(o);
+          }
+          sel.value = String(v);
+          sel.title = axisName[k] + ' 坐标';
+          sel.addEventListener('change', e => {
+            this.pts[i][k] = parseFloat(e.target.value) || 0;
+            this.render();
+          });
+          row.appendChild(sel);
+          if (k < 2) {
+            const sep = document.createElement('span');
+            sep.className = 'pt-hint';
+            sep.textContent = ',';
+            row.appendChild(sep);
+          }
+        });
+        el.appendChild(row);
+      });
+    },
+
+    nextPreset() {
+      const A = this.a, B = this.b, C = this.c;
+      const presets = [
+        { name: '切一个角（三角形）', pts: [[A, 0, 0], [0, B, 0], [0, 0, C]] },
+        { name: '对角面（矩形）', pts: [[0, 0, 0], [A, B, 0], [A, B, C]] },
+        { name: '中截面（矩形）', pts: [[0, 0, C / 2], [A, 0, C / 2], [0, B, C / 2]] },
+        { name: '过棱中点（六边形）', pts: [[A, B / 2, 0], [A / 2, 0, C], [0, B / 2, C]] }
+      ];
+      this.preset = (this.preset + 1) % presets.length;
+      const p = presets[this.preset];
+      this.pts = p.pts.map(q => q.slice());
+      this.buildPts();
+      this.render();
+      toast('经典截面：' + p.name);
+    },
+
+    render() {
+      const dims = [this.a, this.b, this.c];
+      const res = C.sectionOfBox(dims, this.pts);
+      this.result = res;
+
+      this.viewer.setScene({
+        n: Math.max(this.a, this.b), h: Math.max(this.c, 2),
+        center: [this.a / 2, this.b / 2, this.c / 2],
+        fitRadius: 0.5 * Math.hypot(this.a, this.b, this.c) + 0.2,
+        floor: false, parts: [],
+        overlay: {
+          box: dims,
+          poly: res.ok ? res.poly : null,
+          points: this.pts.map((p, i) => ({ p, label: PT_TAGS[i] }))
+        }
+      });
+
+      const box = $('#sec-result');
+      if (!res.ok) {
+        box.innerHTML = '<b>没有截面</b>：' + res.reason;
+        drawShape($('#cv-shape'), null, PT_COLORS);
+        return;
+      }
+      box.innerHTML =
+        '<b>' + res.name + '</b> · ' + res.poly.length + ' 条边<br>' +
+        '面积 = <b>' + fmt(res.area) + '</b> · 周长 = <b>' + fmt(res.perimeter) + '</b><br>' +
+        '边长：' + res.lengths.map(fmt).join('、');
+      drawShape($('#cv-shape'), res, PT_COLORS);
+    }
+  };
+
+  function fmt(v) {
+    const r = Math.round(v * 1000) / 1000;
+    return String(r);
+  }
+
+  /** 画“真实形状”：把平面内坐标缩放到画布 */
+  function drawShape(canvas, res, colors) {
+    if (!canvas) return;
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!res || !res.ok || !res.shape || res.shape.length < 3) return;
+
+    const S = res.shape;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of S) {
+      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+    }
+    const pad = 26;
+    const spanX = Math.max(1e-6, maxX - minX), spanY = Math.max(1e-6, maxY - minY);
+    const k = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
+    const ox = (w - spanX * k) / 2 - minX * k;
+    const oy = (h - spanY * k) / 2 - minY * k;
+    const map = p => [ox + p[0] * k, oy + p[1] * k];
+
+    ctx.beginPath();
+    const p0 = map(S[0]);
+    ctx.moveTo(p0[0], p0[1]);
+    for (let i = 1; i < S.length; i++) {
+      const p = map(S[i]);
+      ctx.lineTo(p[0], p[1]);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(240,160,75,0.30)';
+    ctx.fill();
+    ctx.strokeStyle = '#c9761a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 边长标注
+    ctx.font = '11px "Segoe UI","Microsoft YaHei",sans-serif';
+    ctx.fillStyle = '#5b616e';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < S.length; i++) {
+      const A = map(S[i]), B = map(S[(i + 1) % S.length]);
+      const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
+      const len = res.lengths[i];
+      const label = fmt(len);
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      ctx.fillRect(mx - tw / 2 - 2, my - 7, tw + 4, 13);
+      ctx.fillStyle = '#5b616e';
+      ctx.fillText(label, mx, my);
+    }
+
+    // 顶点
+    for (const p of S) {
+      const q = map(p);
+      ctx.beginPath();
+      ctx.arc(q[0], q[1], 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#c9761a';
+      ctx.fill();
+    }
+  }
+
+  /* =========================================================
      启动
      ========================================================= */
   function boot() {
@@ -2606,18 +3160,30 @@ table.simple td.mono { font-variant-numeric: tabular-nums; }
     asm.init();
     net.init();
     paint.init();
+    sect.init();
 
     $$('.tab').forEach(b => {
       b.onclick = () => switchTab(b.dataset.tab);
     });
 
     const hash = (location.hash || '').replace('#', '');
-    if (['stack', 'views', 'assemble', 'net', 'paint'].includes(hash)) switchTab(hash);
+    if (['stack', 'views', 'assemble', 'net', 'paint', 'section'].includes(hash)) switchTab(hash);
     window.addEventListener('hashchange', () => {
       const h = (location.hash || '').replace('#', '');
-      if (['stack', 'views', 'assemble', 'net', 'paint'].includes(h)) switchTab(h);
+      if (['stack', 'views', 'assemble', 'net', 'paint', 'section'].includes(h)) switchTab(h);
     });
     document.addEventListener('keydown', e => {
+      const typing = /input|select|textarea/i.test(document.activeElement.tagName);
+      if (!typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) stack.redo(); else stack.undo();
+        return;
+      }
+      if (!typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        stack.redo();
+        return;
+      }
       if (e.key === 'r' && (e.metaKey || e.ctrlKey) === false && !/input|select|textarea/i.test(document.activeElement.tagName)) {
         Object.values(VIEWERS).forEach(v => v.resetCam());
       }
